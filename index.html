@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<!-- index.html — Giao diện demo.
+     <style>  : màu sắc, bố cục
+     <body>   : thanh điều khiển, sơ đồ pipeline, 3 cột (kế hoạch / giao dịch / nhật ký), báo cáo
+     <script> : nhận sự kiện từ server (SSE) và vẽ lại màn hình -->
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Long-running Agent · Plan → Execute → Validate</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{
+  --bg2:#161A20; --panel:#1B2026; --line:#2E3640;
+  --text:#EEF1F5; --muted:#A3ADB9; --blue:#2E9BF0; --blue-d:#1E8BE0;
+  --yellow:#F5B82E; --green:#3DDC97; --red:#FF6B6B; --purple:#C59BFF;
+}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#22272E 0,#0F1216 420px);color:var(--text);
+  font-family:'Be Vietnam Pro',system-ui,sans-serif;font-size:15px;min-height:100vh;padding:0 24px 32px}
+h2{font-family:'Oswald',sans-serif;font-weight:600;text-transform:uppercase;letter-spacing:.02em;
+  font-size:18px;margin:0 0 12px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+h2 small{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--muted);text-transform:none;font-weight:400}
+.hidden{display:none!important}
+.empty{color:var(--muted);font-style:italic}
+
+/* ---------- Thanh trên ---------- */
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:18px 0;flex-wrap:wrap}
+.logo{font-family:'Oswald',sans-serif;font-weight:600;font-size:30px;letter-spacing:.02em}
+.logo span{color:var(--blue)}
+.sub{color:var(--muted);font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.field{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.field b{color:var(--text);min-width:34px}
+.field input[type=text]{background:var(--panel);border:1px solid var(--line);color:var(--text);
+  border-radius:6px;padding:8px 10px;width:150px;font-family:'JetBrains Mono',monospace;font-size:13px}
+input[type=range]{accent-color:var(--blue);width:110px}
+.toggle{display:flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);
+  border-radius:20px;padding:6px 12px;font-size:13px;cursor:pointer}
+.toggle input{accent-color:var(--blue)}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:6px;
+  padding:9px 16px;font-weight:600;font-size:14px;cursor:pointer;font-family:inherit}
+.btn:hover:not(:disabled){border-color:var(--blue)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.primary{background:var(--blue-d);border-color:var(--blue-d)}
+.btn.accent{background:var(--yellow);border-color:var(--yellow);color:#14181D}
+.banner{margin:0 0 16px;padding:12px 16px;border-radius:8px;background:#2A2415;border:1px solid #6B5418;color:#FFE3A1}
+.banner.ok{background:#12291F;border-color:#22684A;color:#BFF5DC}
+.banner.err{background:#2E1719;border-color:#7A2E33;color:#FFC9C9}
+
+/* ---------- Pipeline ---------- */
+.pipeline{position:relative;display:grid;grid-template-columns:1fr auto 1fr auto 1fr auto 220px;
+  gap:12px;padding-bottom:40px;margin-bottom:16px}
+.node{background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--line);
+  border-radius:10px;padding:14px 18px;transition:all .25s}
+.n-head{font-family:'Oswald',sans-serif;font-weight:600;font-size:22px;letter-spacing:.04em;display:flex;align-items:center;gap:10px}
+.n-ico{width:30px;height:30px;border-radius:50%;background:var(--line);display:inline-flex;align-items:center;justify-content:center;font-size:16px}
+.n-role{color:var(--muted);font-size:13px;margin:4px 0 8px}
+.n-status{font-weight:600;min-height:22px}
+.n-count{color:var(--muted);font-size:13px;margin-top:4px}
+.n-count b{color:var(--text)}
+.node.active{border-color:var(--blue);border-top-color:var(--blue);box-shadow:0 0 0 3px rgba(46,155,240,.25),0 0 40px rgba(46,155,240,.25)}
+.node.active .n-ico{background:var(--blue)}
+.node.pass,.node.done{border-top-color:var(--green)}
+.node.fail{border-top-color:var(--red);box-shadow:0 0 0 3px rgba(255,107,107,.25)}
+.node.small{padding:10px 14px}
+.node.small .n-head{font-size:16px}
+.ends{display:flex;flex-direction:column;gap:10px}
+.arrow{display:flex;align-items:center;color:var(--muted);font-size:26px}
+.loopback{position:absolute;left:8%;right:calc(220px + 8%);bottom:0;height:30px;border:2px dashed var(--line);
+  border-top:none;border-radius:0 0 14px 14px;text-align:center;font-size:12px;color:var(--muted);padding-top:8px;transition:all .25s}
+.loopback.hot{border-color:var(--red);color:var(--red)}
+
+/* ---------- Lưới 3 cột ---------- */
+.grid{display:grid;grid-template-columns:270px minmax(0,1fr) 460px;gap:16px;align-items:start}
+.panel{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:16px}
+
+/* Kế hoạch */
+.progress{height:10px;background:var(--panel);border-radius:5px;overflow:hidden}
+#progress-bar{height:100%;width:0;background:linear-gradient(90deg,var(--blue-d),var(--green));transition:width .4s}
+.progress-text{margin:8px 0 12px;color:var(--muted);font-size:13px}
+.progress-text b{color:var(--text);font-size:18px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stats div{background:var(--panel);border-radius:8px;padding:8px;text-align:center}
+.stats b{display:block;font-family:'Oswald',sans-serif;font-size:22px;color:var(--blue)}
+.stats span{font-size:11px;color:var(--muted)}
+.plan-list{display:flex;flex-direction:column;gap:6px;max-height:520px;overflow:auto}
+.plan-sep{font-size:12px;color:var(--yellow);margin:8px 0 2px;text-transform:uppercase;letter-spacing:.06em}
+.step{display:flex;justify-content:space-between;align-items:center;background:var(--panel);
+  border:1px solid var(--line);border-left:4px solid var(--line);border-radius:6px;padding:7px 10px;font-size:13px}
+.step .s{font-size:12px;font-weight:600;color:var(--muted)}
+.step.running{border-left-color:var(--blue)} .step.running .s{color:var(--blue)}
+.step.pass{border-left-color:var(--green)} .step.pass .s{color:var(--green)}
+.step.fail{border-left-color:var(--red)} .step.fail .s{color:var(--red)}
+.step.old{opacity:.45}
+
+/* Bảng giao dịch */
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.table-wrap{max-height:640px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+table.tx{width:100%;border-collapse:collapse;font-size:13.5px}
+.tx th{position:sticky;top:0;z-index:1;background:#20262E;text-align:left;font-weight:600;color:var(--muted);
+  font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;padding:8px}
+.tx td{padding:6px 8px;border-top:1px solid #222830;vertical-align:middle}
+.tx td.r,.tx th.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tx td.mono{font-family:'JetBrains Mono',monospace;color:var(--muted)}
+.tx tr{border-left:4px solid transparent;transition:background .3s}
+.tx tr.current{background:rgba(46,155,240,.10);border-left-color:var(--blue)}
+.tx tr.error{background:rgba(255,107,107,.13);border-left-color:var(--red)}
+.tx tr.approved td{color:#C9D1DA}
+.amt.in{color:var(--green)}
+.tag{display:inline-block;padding:2px 9px;border-radius:12px;font-size:12px;font-weight:600;white-space:nowrap}
+.tag.draft{border-style:dashed!important}
+.tag.bad{background:var(--red)!important;color:#1B0B0C!important;border-color:var(--red)!important}
+.st{font-size:12px;font-weight:600;white-space:nowrap}
+.st.pending{color:#6B7684} .st.running{color:var(--blue)} .st.draft{color:var(--yellow)}
+.st.error{color:var(--red);white-space:normal} .st.approved{color:var(--green)}
+
+/* Nhật ký */
+.log{max-height:700px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+.ev{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px}
+.ev .h{display:flex;align-items:center;gap:8px;font-weight:600}
+.ev .tg{font-family:'Oswald',sans-serif;font-size:13px;letter-spacing:.05em;padding:1px 7px;border-radius:4px;background:var(--line)}
+.ev .time{margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:11px;color:#6B7684;font-weight:400}
+.ev .b{margin-top:6px;display:flex;flex-direction:column;gap:3px;color:#D5DBE2}
+.ev .b .ln{padding-left:2px}
+.ev .b .detail{padding-left:22px;color:#FFB4B4;font-size:12.5px}
+.ev .ok{color:var(--green)} .ev .no{color:var(--red)} .ev .warn{color:var(--yellow)} .ev .dim{color:var(--muted)}
+.ev.planner{border-left-color:var(--yellow)} .ev.planner .tg{background:var(--yellow);color:#14181D}
+.ev.executor{border-left-color:var(--blue)} .ev.executor .tg{background:var(--blue-d)}
+.ev.validator{border-left-color:var(--green)} .ev.validator .tg{background:var(--green);color:#0E1F17}
+.ev.validator.fail{border-left-color:var(--red);background:#22171A} .ev.validator.fail .tg{background:var(--red);color:#1B0B0C}
+.ev.router{border-left-color:#8C97A4;background:#181C21;padding:6px 10px}
+.ev.router .tg{background:#3A4450}
+.ev.reporter{border-left-color:var(--purple)} .ev.reporter .tg{background:var(--purple);color:#1A1226}
+.ev.human{border-left-color:var(--red)} .ev.human .tg{background:var(--red);color:#1B0B0C}
+.ev.system{border-left-color:#4A5462;background:transparent}
+
+/* Báo cáo */
+.report{margin-top:16px}
+.report-body{display:grid;grid-template-columns:1fr 300px;gap:24px;align-items:center}
+.bars{display:flex;flex-direction:column;gap:8px}
+.bar{display:grid;grid-template-columns:170px 1fr 150px;align-items:center;gap:12px;font-size:14px}
+.bar .track{height:16px;background:var(--panel);border-radius:4px;overflow:hidden}
+.bar .fill{height:100%;background:var(--blue-d);border-radius:4px;transition:width .6s}
+.bar .fill.in{background:var(--green)}
+.bar .v{text-align:right;font-variant-numeric:tabular-nums}
+.recon{background:var(--panel);border-radius:10px;padding:20px;text-align:center}
+.recon .big{font-family:'Oswald',sans-serif;font-size:42px;font-weight:600}
+.recon .big.ok{color:var(--green)} .recon .big.no{color:var(--red)}
+.recon p{color:var(--muted);margin:6px 0 0;font-size:13px}
+</style>
+</head>
+<body>
+
+<!-- ============ THANH TIÊU ĐỀ + ĐIỀU KHIỂN ============ -->
+<header class="topbar">
+  <div>
+    <div class="logo">LONG-RUNNING <span>AGENT</span></div>
+    <div class="sub">Plan → Execute → Validate · LangGraph</div>
+  </div>
+  <div class="controls">
+    <label class="field">Thread <input id="thread" type="text" spellcheck="false"></label>
+    <label class="toggle"><input id="opt-llm" type="checkbox"><span>LLM thật</span></label>
+    <label class="toggle"><input id="opt-error" type="checkbox" checked><span>Mô phỏng lỗi</span></label>
+    <label class="toggle" title="Giao dịch id 23 luôn bị gán sai"><input id="opt-stubborn" type="checkbox"><span>Lỗi cứng đầu</span></label>
+    <label class="field">Độ trễ <b id="delay-val">0.8s</b>
+      <input id="opt-delay" type="range" min="0" max="2.5" step="0.1" value="0.8"></label>
+    <button id="btn-run" class="btn primary">▶ Chạy mới</button>
+    <button id="btn-stop" class="btn" disabled>■ Dừng</button>
+    <button id="btn-resume" class="btn accent">↻ Chạy tiếp</button>
+  </div>
+</header>
+
+<div id="banner" class="banner hidden"></div>
+
+<!-- ============ SƠ ĐỒ PIPELINE ============ -->
+<section class="pipeline">
+  <div class="node" id="node-planner">
+    <div class="n-head"><span class="n-ico">1</span>PLAN</div>
+    <div class="n-role">Chia việc thành các lô</div>
+    <div class="n-status" id="st-planner">Chờ</div>
+    <div class="n-count">Đã chạy <b id="ct-planner">0</b> lần</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="node" id="node-executor">
+    <div class="n-head"><span class="n-ico">2</span>EXECUTE</div>
+    <div class="n-role">LLM gán nhãn cho một lô</div>
+    <div class="n-status" id="st-executor">Chờ</div>
+    <div class="n-count">Đã chạy <b id="ct-executor">0</b> lần</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="node" id="node-validator">
+    <div class="n-head"><span class="n-ico">3</span>VALIDATE</div>
+    <div class="n-role">Code kiểm tra, không dùng LLM</div>
+    <div class="n-status" id="st-validator">Chờ</div>
+    <div class="n-count">PASS <b id="ct-pass">0</b> · FAIL <b id="ct-fail">0</b></div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ends">
+    <div class="node small" id="node-reporter"><div class="n-head">BÁO CÁO</div><div class="n-status" id="st-reporter">Chờ</div></div>
+    <div class="node small" id="node-human"><div class="n-head">CON NGƯỜI</div><div class="n-status" id="st-human">Chờ</div></div>
+  </div>
+  <div class="loopback" id="loopback">↺ FAIL → làm lại (tối đa 3 lần) · hết lượt → lập lại kế hoạch</div>
+</section>
+
+<!-- ============ 3 CỘT ============ -->
+<main class="grid">
+  <!-- Cột 1: Kế hoạch -->
+  <section class="panel">
+    <h2>Kế hoạch <small>state["plan"]</small></h2>
+    <div class="progress"><div id="progress-bar"></div></div>
+    <div class="progress-text"><b id="approved-count">0</b>/<span id="total-count">0</span> giao dịch đã duyệt</div>
+    <div class="stats">
+      <div><b id="stat-retry">0</b><span>lần làm lại</span></div>
+      <div><b id="stat-replan">0</b><span>lần lập lại KH</span></div>
+      <div><b id="stat-steps">0</b><span>bước đã chạy</span></div>
+    </div>
+    <div id="plan-list" class="plan-list"><p class="empty">Bấm “Chạy mới” để agent lập kế hoạch.</p></div>
+  </section>
+
+  <!-- Cột 2: Toàn bộ giao dịch -->
+  <section class="panel">
+    <h2>Giao dịch <small id="tx-title">0 dòng</small></h2>
+    <div class="legend">
+      <span><i style="background:#6B7684"></i>Chờ</span>
+      <span><i style="background:var(--blue)"></i>Lô đang xử lý</span>
+      <span><i style="background:var(--yellow)"></i>Nhãn tạm (chưa kiểm tra)</span>
+      <span><i style="background:var(--red)"></i>Lỗi</span>
+      <span><i style="background:var(--green)"></i>Đã duyệt</span>
+    </div>
+    <div class="table-wrap" id="table-wrap">
+      <table class="tx">
+        <thead><tr><th>ID</th><th>Lô</th><th>Mô tả giao dịch</th><th class="r">Số tiền</th><th>Nhãn</th><th>Trạng thái</th></tr></thead>
+        <tbody id="tx-body"><tr><td colspan="6" class="empty">Chưa có dữ liệu.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Cột 3: Nhật ký -->
+  <section class="panel">
+    <h2>Nhật ký từng bước <small>stream_mode="custom"</small></h2>
+    <div id="log" class="log"></div>
+  </section>
+</main>
+
+<!-- ============ BÁO CÁO CUỐI ============ -->
+<section id="report" class="panel report hidden">
+  <h2>Báo cáo tổng hợp <small id="report-file"></small></h2>
+  <div class="report-body">
+    <div id="report-bars" class="bars"></div>
+    <div class="recon" id="recon"></div>
+  </div>
+</section>
+
+<script>
+// =====================================================================
+// PHẦN 1. TIỆN ÍCH & TRẠNG THÁI PHÍA GIAO DIỆN
+// =====================================================================
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("vi-VN");
+const CATEGORY_COLORS = {
+  "Ăn uống": "#E8863A", "Di chuyển": "#2E9BF0", "Mua sắm": "#B07CF0",
+  "Hoá đơn & tiện ích": "#F5B82E", "Giải trí": "#EC5FA5", "Thu nhập": "#3DDC97",
+  "Chuyển khoản": "#6FC3D6", "Khác": "#8C97A4",
+};
+const NODE_NAMES = { planner: "PLAN", executor: "EXECUTE", validator: "VALIDATE", router: "ROUTER",
+                     reporter: "BÁO CÁO", human: "CON NGƯỜI", system: "HỆ THỐNG" };
+
+let eventSource = null;   // Kết nối SSE đang mở
+let transactions = [];    // Toàn bộ giao dịch
+let rows = {};            // id → { category, status: pending|running|draft|error|approved, message, batch }
+let plan = [];            // Kế hoạch hiện tại
+let counters = { planner: 0, executor: 0, pass: 0, fail: 0, retry: 0, steps: 0 };
+let currentThread = "";   // Thread đang hiển thị trên màn hình
+
+function newThreadId() {
+  const d = new Date(), p = (x) => String(x).padStart(2, "0");
+  return `demo-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function nowTime() { return new Date().toLocaleTimeString("vi-VN"); }
+function showBanner(html, kind) { $("banner").className = "banner " + (kind || ""); $("banner").innerHTML = html; }
+function categoryTag(category, extraClass = "") {
+  const c = CATEGORY_COLORS[category];
+  const style = c ? `background:${c}22;color:${c};border:1px solid ${c}88` : "background:#2A323C;border:1px solid #3A4450";
+  return `<span class="tag ${extraClass}" style="${style}">${category}</span>`;
+}
+
+// =====================================================================
+// PHẦN 2. VẼ CÁC KHỐI
+// =====================================================================
+
+// ---- Nhật ký: mỗi sự kiện là một khối, có tiêu đề + các dòng chi tiết ----
+function log(kind, title, lines = [], extraClass = "") {
+  const div = document.createElement("div");
+  div.className = `ev ${kind} ${extraClass}`;
+  div.innerHTML = `<div class="h"><span class="tg">${NODE_NAMES[kind]}</span><span>${title}</span><span class="time">${nowTime()}</span></div>` +
+    (lines.length ? `<div class="b">${lines.join("")}</div>` : "");
+  $("log").appendChild(div);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+const line = (html, cls = "") => `<div class="ln ${cls}">${html}</div>`;
+const detail = (html) => `<div class="detail">${html}</div>`;   // dòng chi tiết thụt vào
+
+// ---- Node đang chạy sáng lên ----
+function activateNode(name) {
+  document.querySelectorAll(".node").forEach((n) => n.classList.remove("active"));
+  if (name) $("node-" + name).classList.add("active");
+  $("stat-steps").textContent = ++counters.steps;
+}
+
+function updateProgress(approvedCount, total) {
+  $("approved-count").textContent = approvedCount;
+  $("total-count").textContent = total;
+  $("progress-bar").style.width = total ? (100 * approvedCount / total) + "%" : 0;
+}
+
+// ---- Kế hoạch ----
+function renderPlan(stepStatus = {}) {
+  document.querySelectorAll("#plan-list .step:not(.old)").forEach((e) => e.remove());
+  $("plan-list").querySelector(".empty")?.remove();
+  plan.forEach((s, i) => {
+    const div = document.createElement("div");
+    div.className = "step " + (stepStatus[i] || "");
+    div.id = "step-" + i;
+    div.innerHTML = `<span>Lô ${i + 1} · id ${transactions[s.start].id}–${transactions[s.end - 1].id}</span><span class="s">${{ pass: "PASS" }[stepStatus[i]] || "CHỜ"}</span>`;
+    $("plan-list").appendChild(div);
+  });
+}
+function setStepStatus(i, cls, text) {
+  const el = $("step-" + i);
+  if (el) { el.className = "step " + cls; el.querySelector(".s").textContent = text; }
+}
+
+// ---- Bảng toàn bộ giao dịch ----
+function renderTable() {
+  $("tx-title").textContent = `${transactions.length} dòng`;
+  $("tx-body").innerHTML = transactions.map((t) => {
+    const r = rows[t.id];
+    const rowClass = { running: "current", draft: "current", error: "error", approved: "approved" }[r.status] || "";
+    let categoryHtml = `<span class="st pending">—</span>`;
+    if (r.status === "running") categoryHtml = `<span class="st running">đang gán…</span>`;
+    else if (r.status === "error" && !r.category) categoryHtml = categoryTag("thiếu nhãn", "bad");
+    else if (r.category) categoryHtml = categoryTag(r.category, r.status === "draft" ? "draft" : r.status === "error" ? "bad" : "");
+    const statusHtml = {
+      pending: `<span class="st pending">Chờ</span>`,
+      running: `<span class="st running">● Đang xử lý</span>`,
+      draft: `<span class="st draft">Nhãn tạm, chờ kiểm tra</span>`,
+      error: `<span class="st error">✗ ${r.message || ""}</span>`,
+      approved: `<span class="st approved">✓ Đã duyệt</span>`,
+    }[r.status];
+    return `<tr class="${rowClass}" id="row-${t.id}"><td class="mono">${t.id}</td><td class="mono">${r.batch ? "L" + r.batch : ""}</td>
+      <td>${t.description}</td><td class="r amt ${t.amount > 0 ? "in" : ""}">${fmt(t.amount)}</td>
+      <td>${categoryHtml}</td><td>${statusHtml}</td></tr>`;
+  }).join("");
+}
+function scrollToRow(id) {   // Cuộn bảng tới lô đang xử lý
+  const row = $("row-" + id), wrap = $("table-wrap");
+  if (row) wrap.scrollTo({ top: row.offsetTop - 40, behavior: "smooth" });
+}
+
+// ---- Báo cáo ----
+function renderReport(e) {
+  $("report").classList.remove("hidden");
+  $("report-file").textContent = "→ " + e.file;
+  const max = Math.max(...Object.values(e.totals).map(Math.abs));
+  $("report-bars").innerHTML = Object.entries(e.totals).filter(([, v]) => v)
+    .map(([category, v]) => `<div class="bar"><span>${category} <small style="color:var(--muted)">(${e.counts[category]})</small></span>
+      <div class="track"><div class="fill ${v > 0 ? "in" : ""}" style="width:${100 * Math.abs(v) / max}%"></div></div>
+      <span class="v ${v > 0 ? "amt in" : ""}">${fmt(v)} đ</span></div>`).join("");
+  $("recon").innerHTML = `<div class="big ${e.reconciled ? "ok" : "no"}">${e.reconciled ? "KHỚP" : "LỆCH"}</div>
+    <p>Đối soát: tổng theo nhóm = tổng sao kê<br><b style="color:var(--text)">${fmt(e.statement_total)} đ</b> · ${e.total} giao dịch</p>`;
+}
+
+function resetUI() {
+  counters = { planner: 0, executor: 0, pass: 0, fail: 0, retry: 0, steps: 0 };
+  ["ct-planner", "ct-executor", "ct-pass", "ct-fail", "stat-retry", "stat-replan", "stat-steps"].forEach((id) => ($(id).textContent = 0));
+  ["planner", "executor", "validator", "reporter", "human"].forEach((n) => {
+    $("node-" + n).className = "node" + (n === "reporter" || n === "human" ? " small" : "");
+    $("st-" + n).textContent = "Chờ";
+  });
+  $("plan-list").innerHTML = ""; $("log").innerHTML = "";
+  $("report").classList.add("hidden"); $("loopback").classList.remove("hot");
+  showBanner("", "hidden"); plan = []; rows = {};
+}
+
+function loadTransactions(list, approved = {}) {
+  transactions = list;
+  rows = Object.fromEntries(list.map((t) => [t.id, approved[t.id] ? { category: approved[t.id], status: "approved" } : { status: "pending" }]));
+}
+
+// ---- Vẽ lại màn hình từ một checkpoint (dùng khi chạy tiếp, hoặc khi mở lại trang) ----
+function renderFromCheckpoint(c) {
+  currentThread = c.thread;
+  loadTransactions(c.transactions, c.approved);
+  plan = c.plan;
+  const stepStatus = {}; plan.forEach((_, i) => { if (i < c.current) stepStatus[i] = "pass"; });
+  renderPlan(stepStatus);
+  plan.forEach((s, i) => transactions.slice(s.start, s.end).forEach((t) => { rows[t.id].batch = i + 1; }));
+  if (plan[c.current]) {   // Lô đang dở: tô sáng, kèm nhãn tạm đã lưu (nếu có)
+    const s = plan[c.current];
+    transactions.slice(s.start, s.end).forEach((t) => {
+      rows[t.id] = c.draft[t.id] ? { category: c.draft[t.id], status: "draft", batch: c.current + 1 }
+                                 : { status: "running", batch: c.current + 1 };
+    });
+  }
+  renderTable();
+  if (plan[c.current]) scrollToRow(transactions[plan[c.current].start].id);
+  $("stat-replan").textContent = c.replan_count;
+  updateProgress(Object.keys(c.approved).length, transactions.length);
+}
+
+// ---- Nhớ thread gần nhất trong trình duyệt, để mở lại trang vẫn biết phiên nào đang dở ----
+function rememberThread(t) { try { localStorage.setItem("lastThread", t); } catch (_) {} }
+function getRememberedThread() { try { return localStorage.getItem("lastThread"); } catch (_) { return null; } }
+
+// =====================================================================
+// PHẦN 3. XỬ LÝ TỪNG SỰ KIỆN TỪ SERVER
+// =====================================================================
+function handleEvent(e) {
+  switch (e.type) {
+
+    case "start":
+      currentThread = e.thread;
+      rememberThread(e.thread);
+      loadTransactions(e.transactions); renderTable();
+      updateProgress(0, transactions.length);
+      log("system", `Bắt đầu thread <b>${e.thread}</b>`, [line(`Đọc ${transactions.length} giao dịch từ transactions.csv`)]);
+      break;
+
+    case "resume": {
+      if (currentThread !== e.thread) resetUI();   // Thread khác (hoặc vừa tải lại trang) → vẽ lại từ đầu
+      else { document.querySelectorAll("#plan-list .step:not(.old)").forEach((x) => x.remove()); showBanner("", "hidden"); }
+      renderFromCheckpoint(e);
+      const n = Object.keys(e.approved).length;
+      log("system", `↻ Chạy tiếp thread <b>${e.thread}</b> từ checkpoint`, [
+        line(`Đọc state từ checkpoints.db: đã duyệt <b>${n}/${transactions.length}</b> giao dịch`),
+        line(e.next_has_result
+          ? `Node <b>${e.next_node}</b> đã chạy xong trước khi dừng, kết quả đã lưu → không chạy lại, đi tiếp bước sau`
+          : `Chạy tiếp từ node <b>${e.next_node}</b> (node này bị ngắt giữa chừng nên chạy lại)`),
+        line("Các lô đã PASS không làm lại", "ok")]);
+      showBanner(`↻ Chạy tiếp thread <b>${e.thread}</b> từ checkpoint, không làm lại các lô đã PASS.`, "ok");
+      break;
+    }
+
+    // ---------------- PLAN ----------------
+    case "plan": {
+      activateNode("planner");
+      $("ct-planner").textContent = ++counters.planner;
+      const remaining = transactions.length - e.approved_count;
+      if (e.replan) {
+        document.querySelectorAll("#plan-list .step").forEach((s) => { s.classList.add("old"); s.removeAttribute("id"); });
+        const sep = document.createElement("div");
+        sep.className = "plan-sep";
+        sep.textContent = `↺ Lập lại kế hoạch #${e.replan_count} · lô ${e.batch_size} giao dịch`;
+        $("plan-list").appendChild(sep);
+        $("stat-replan").textContent = e.replan_count;
+      }
+      plan = e.plan; renderPlan();
+      // Ghi số lô mới vào bảng; dòng chưa duyệt (kể cả nhãn tạm/lỗi cũ) quay về "Chờ"
+      plan.forEach((s, i) => transactions.slice(s.start, s.end).forEach((t) => {
+        if (rows[t.id].status !== "approved") rows[t.id] = { status: "pending", batch: i + 1 };
+      }));
+      renderTable();
+      $("st-planner").textContent = `${plan.length} lô × tối đa ${e.batch_size} GD`;
+      log("planner", e.replan ? `Lập lại kế hoạch lần ${e.replan_count}` : "Lập kế hoạch", [
+        e.replan ? line(`Còn <b>${remaining}</b> giao dịch chưa duyệt (giữ nguyên ${e.approved_count} đã duyệt)`, "warn")
+                 : line(`Cần xử lý <b>${remaining}</b> giao dịch`),
+        e.replan ? line(`Chia nhỏ hơn: mỗi lô còn ${e.batch_size} giao dịch cho dễ làm đúng`) : "",
+        line(`→ <b>${plan.length} lô</b>, mỗi lô ≤ ${e.batch_size} giao dịch <span class="dim">(${e.source})</span>`),
+        line(`Ghi vào state["plan"], checkpoint lưu xuống SQLite`, "dim")]);
+      break;
+    }
+
+    // ---------------- EXECUTE: bắt đầu ----------------
+    case "execute_start": {
+      activateNode("executor");
+      $("node-validator").classList.remove("pass", "fail");
+      $("ct-executor").textContent = ++counters.executor;
+      setStepStatus(e.step, "running", e.attempt > 1 ? `LÀM LẠI (${e.attempt})` : "ĐANG LÀM");
+      $("st-executor").textContent = `Lô ${e.step + 1}/${e.total} · lần thử ${e.attempt}`;
+      e.ids.forEach((id) => { rows[id] = { status: "running", batch: e.step + 1 }; });
+      renderTable(); scrollToRow(e.ids[0]);
+      const details = [line(`Gửi <b>${e.ids.length}</b> giao dịch (id ${e.ids[0]}–${e.ids[e.ids.length - 1]}) cho ${e.source}`)];
+      if (e.feedback) {
+        details.push(line("Gửi kèm phản hồi lỗi từ lần trước:", "warn"));
+        e.feedback.split("\n").forEach((f) => details.push(detail("• " + f)));
+      } else {
+        details.push(line("Chỉ gửi lô này, không gửi lịch sử các lô khác (context gọn)", "dim"));
+      }
+      log("executor", `Lô ${e.step + 1}/${e.total} · lần thử ${e.attempt}/${e.max_retries}`, details);
+      break;
+    }
+
+    // ---------------- EXECUTE: nhận nhãn tạm ----------------
+    case "execute_done": {
+      transactions.filter((t) => rows[t.id].status === "running").forEach((t) => {
+        rows[t.id] = { category: e.draft[t.id], status: e.draft[t.id] ? "draft" : "running", batch: rows[t.id].batch };
+      });
+      renderTable();
+      // Đếm số nhãn theo nhóm cho gọn
+      const byCategory = {};
+      Object.values(e.draft).forEach((c) => (byCategory[c] = (byCategory[c] || 0) + 1));
+      const summaryText = Object.entries(byCategory).map(([c, n]) => `${c} ×${n}`).join(", ");
+      const details = [line(`Nhận <b>${Object.keys(e.draft).length}/${e.count}</b> nhãn tạm: <span class="dim">${summaryText}</span>`),
+                       line('Nhãn tạm ghi vào state["draft"], chưa được tính là xong', "dim")];
+      if (e.simulated_error) details.push(line("⚠ Mô phỏng lỗi: cố tình bỏ sót 1 dòng và dùng 1 nhãn lạ", "warn"));
+      if (e.stubborn_error) details.push(line("⚠ Lỗi cứng đầu: id 23 bị gán nhãn sai", "warn"));
+      log("executor", `Lô ${e.step + 1} · trả kết quả`, details);
+      break;
+    }
+
+    // ---------------- VALIDATE ----------------
+    case "validate": {
+      activateNode("validator");
+      // Ghi trạng thái từng dòng của lô
+      const errorsById = {};
+      e.errors.forEach((err) => { if (err.id) (errorsById[err.id] ||= []).push(err.msg.replace(/^id \d+: /, "")); });
+      e.ids.forEach((id) => {
+        const r = rows[id];
+        if (e.passed) rows[id] = { category: r.category, status: "approved", batch: r.batch };
+        else if (errorsById[id]) rows[id] = { category: r.category, status: "error", message: errorsById[id].join("; "), batch: r.batch };
+        else rows[id] = { category: r.category, status: "draft", batch: r.batch };
+      });
+      renderTable();
+
+      // Nhật ký: từng kiểm tra một
+      const details = [];
+      e.checks.forEach((c, i) => {
+        details.push(line(`${c.passed ? '<span class="ok">✓</span>' : '<span class="no">✗</span>'} Kiểm tra ${i + 1}: ${c.name}` +
+          (c.errors.length ? ` <span class="no">(${c.errors.length} lỗi)</span>` : "")));
+        c.errors.forEach((err) => details.push(detail("• " + err.msg)));
+      });
+
+      if (e.passed) {
+        $("ct-pass").textContent = ++counters.pass;
+        $("node-validator").classList.add("pass");
+        $("st-validator").innerHTML = `<span style="color:var(--green)">PASS ${e.count}/${e.count}</span>`;
+        setStepStatus(e.step, "pass", "PASS");
+        $("loopback").classList.remove("hot");
+        updateProgress(e.approved_count, e.total);
+        details.push(line(`→ <b class="ok">PASS</b>: chép ${e.count} nhãn vào kết quả đã duyệt (${e.approved_count}/${e.total})`));
+        log("validator", `Lô ${e.step + 1} · kiểm tra ${e.count} nhãn`, details);
+      } else {
+        $("ct-fail").textContent = ++counters.fail;
+        $("stat-retry").textContent = ++counters.retry;
+        $("node-validator").classList.add("fail");
+        $("loopback").classList.add("hot");
+        $("st-validator").innerHTML = `<span style="color:var(--red)">FAIL · ${e.errors.length} lỗi</span>`;
+        setStepStatus(e.step, "fail", `FAIL (${e.retries}/${e.max_retries})`);
+        details.push(line(`→ <b class="no">FAIL</b> lần ${e.retries}/${e.max_retries}: ${e.errors.length} lỗi được ghi vào state["feedback"]`));
+        log("validator", `Lô ${e.step + 1} · kiểm tra ${e.count} nhãn`, details, "fail");
+      }
+      // Quyết định của router
+      const target = { executor: "EXECUTE", planner: "PLAN", reporter: "BÁO CÁO", human: "CON NGƯỜI" }[e.next_node];
+      log("router", `→ ${target}`, [line(e.reason, e.passed ? "dim" : "warn")]);
+      break;
+    }
+
+    case "report":
+      activateNode("reporter");
+      $("node-reporter").classList.add("done");
+      $("st-reporter").innerHTML = `<span style="color:var(--green)">Đối soát ${e.reconciled ? "KHỚP" : "LỆCH"}</span>`;
+      renderReport(e);
+      log("reporter", "Lập báo cáo", [line(`Cộng tiền theo ${Object.values(e.totals).filter((v) => v).length} nhóm`),
+        line(`Đối soát tổng theo nhóm với tổng sao kê (${fmt(e.statement_total)} đ): <b class="${e.reconciled ? "ok" : "no"}">${e.reconciled ? "KHỚP" : "LỆCH"}</b>`),
+        line(`Ghi file ${e.file}`, "dim")]);
+      break;
+
+    case "human":
+      activateNode("human");
+      $("st-human").innerHTML = `<span style="color:var(--red)">Cần xem xét</span>`;
+      showBanner(`<b>Agent dừng và gọi con người:</b> lô ${e.step + 1} vẫn lỗi sau nhiều lần thử và lập lại kế hoạch.<br>${e.last_error.replace(/\n/g, "<br>")}`, "err");
+      log("human", "Dừng lại, chờ con người", [line("Không lặp vô tận: đã hết lượt thử và hết lượt lập lại kế hoạch", "warn"),
+        ...e.last_error.split("\n").map((l) => detail("• " + l)),
+        line(`Giữ nguyên ${e.approved_count} giao dịch đã duyệt trong checkpoint`, "dim")]);
+      break;
+
+    case "paused":
+      activateNode(null);
+      updateProgress(e.approved_count, e.total);
+      showBanner(`■ Đã dừng. Checkpoint đã lưu <b>${e.approved_count}/${e.total}</b> giao dịch trong checkpoints.db. Bấm <b>↻ Chạy tiếp</b> (hoặc tải lại trang rồi bấm Chạy tiếp).`);
+      log("system", "■ Đã dừng", [line(`Trạng thái nằm trong checkpoint: đã duyệt ${e.approved_count}/${e.total}`)]);
+      finishRun();
+      break;
+
+    case "done":
+      activateNode(null);
+      if (!$("banner").classList.contains("err")) showBanner(`✓ Hoàn thành thread <b>${e.thread}</b>: ${e.approved_count}/${e.total} giao dịch.`, "ok");
+      log("system", "✓ Graph đã chạy tới END");
+      finishRun();
+      break;
+
+    case "error":
+      showBanner("✗ " + e.message, "err");
+      log("system", "✗ Lỗi", [line(e.message, "no")]);
+      finishRun();
+      break;
+  }
+}
+
+// =====================================================================
+// PHẦN 4. ĐIỀU KHIỂN
+// =====================================================================
+function startRun(resume) {
+  if (eventSource) eventSource.close();
+  if (!resume) { $("thread").value = newThreadId(); resetUI(); }
+  const query = new URLSearchParams({
+    thread: $("thread").value.trim(), resume, llm: $("opt-llm").checked,
+    simulate_error: $("opt-error").checked, stubborn_error: $("opt-stubborn").checked, delay: $("opt-delay").value,
+  });
+  eventSource = new EventSource("/api/run?" + query);
+  eventSource.onmessage = (m) => handleEvent(JSON.parse(m.data));
+  eventSource.onerror = () => finishRun();   // Server đóng luồng → không tự kết nối lại
+  $("btn-run").disabled = $("btn-resume").disabled = true;
+  $("btn-stop").disabled = false;
+}
+function finishRun() {
+  if (eventSource) { eventSource.close(); eventSource = null; }
+  $("btn-run").disabled = $("btn-resume").disabled = false;
+  $("btn-stop").disabled = true;
+}
+$("btn-run").onclick = () => startRun(false);
+$("btn-resume").onclick = () => startRun(true);
+$("btn-stop").onclick = async () => {
+  $("btn-stop").disabled = true;
+  await fetch("/api/stop?thread=" + encodeURIComponent($("thread").value.trim()), { method: "POST" });
+  log("system", "Đã gửi yêu cầu dừng", [line("Chờ bước đang chạy xong rồi dừng", "dim")]);
+};
+$("opt-delay").oninput = (e) => ($("delay-val").textContent = e.target.value + "s");
+$("opt-llm").onchange = (e) => { if (e.target.checked) { $("opt-delay").value = 0.2; $("delay-val").textContent = "0.2s"; } };
+$("thread").value = newThreadId();
+
+// Khi mở (hoặc tải lại) trang: nếu thread gần nhất chưa chạy xong → hiện lại trạng thái từ checkpoint
+(async () => {
+  const t = getRememberedThread();
+  if (!t) return;
+  const c = await (await fetch("/api/status?thread=" + encodeURIComponent(t))).json();
+  if (!c.exists || c.finished) return;
+  $("thread").value = t;
+  renderFromCheckpoint({ ...c, thread: t });
+  log("system", `Tìm thấy phiên chưa xong: <b>${t}</b>`, [
+    line(`Đọc từ checkpoints.db: đã duyệt <b>${Object.keys(c.approved).length}/${c.transactions.length}</b> giao dịch, node kế tiếp: <b>${c.next_node}</b>`),
+    line("Bấm ↻ Chạy tiếp để agent làm tiếp từ đây", "warn")]);
+  showBanner(`Tìm thấy phiên <b>${t}</b> đang dở: đã duyệt <b>${Object.keys(c.approved).length}/${c.transactions.length}</b> giao dịch. Bấm <b>↻ Chạy tiếp</b>.`);
+})();
+</script>
+</body>
+</html>
