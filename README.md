@@ -1,4 +1,4 @@
-# Demo: Long-running Agent — Plan → Execute → Validate (có giao diện web)
+# Demo: Long-running Agent — Plan → Execute → Validate
 
 Agent phân loại 50 giao dịch sao kê ngân hàng vào các nhóm chi tiêu rồi lập báo cáo.
 Giao diện web hiển thị trực tiếp từng bước: **PLAN** lập kế hoạch → **EXECUTE** gán nhãn từng lô → **VALIDATE** kiểm tra bằng code → làm lại / lập lại kế hoạch / báo cáo / gọi con người.
